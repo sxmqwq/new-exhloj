@@ -936,6 +936,46 @@ async function openDataPage(page) { await openControlCenter(page); await panelTa
       if (mode === 'tab') assert.equal(await f.page.locator('#exhloj-local-settings').count(), 1); await f.done();
     }
   });
+  await check('search: ordinary Hydro statements come from the rendered body even when UiContext has no content', async () => {
+    const body = remoteBody + '<div class="problem-content"><div data-fragment-id="problem-description">' +
+      '<div class="section__tab-container">语言切换</div><div class="section__body typo richmedia">' +
+      '<blockquote class="warn"><p>无测试数据</p></blockquote><blockquote class="note">比赛已结束</blockquote>' +
+      '<h2>题目描述</h2><p>给定整数 <span class="katex"><math><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math><span aria-hidden="true">DUPLICATE</span></span>，求整除后的值。</p>' +
+      '<p hidden>隐藏的其他版本</p><h2>输入格式</h2><pre>2\n5 7</pre><button>复制样例</button></div></div></div>';
+    const f = await fixture('contest_detail_problem',body,{pdoc:{docId:10,pid:'S10',title:'整除与取整'}},{
+      path:'/d/test/p/S10?tid=6af000000000000000000001',
+      storage:{'exhloj.coreui.settings.v1':{remoteAuto:false,remoteContest:'show'}},remote:searchLive,
+    });
+    await openSearch(f);
+    const input = f.page.locator('#exhloj-search-query'), query = await input.inputValue();
+    assert.match(query,/题目描述\s+给定整数 \$x\$，求整除后的值。\s+输入格式\s+2\n5 7/);
+    assert.doesNotMatch(query,/无测试数据|比赛已结束|复制样例|DUPLICATE|隐藏的其他版本|语言切换/);
+    assert.equal(f.requests.length,1,'reading the visible statement should be offline');
+    assert.deepEqual(await f.page.evaluate(()=>window.__gm),[]);
+    assert.equal(await f.page.locator('#exhloj-search-pdf').isVisible(),false);
+    await input.fill('临时摘要'); await f.page.locator('[data-exh-action="remote-search-fill"]').click();
+    assert.equal(await input.inputValue(),query);
+    await f.done();
+  });
+  await check('search: follows the selected language and file when Hydro returns separate statement entries', async () => {
+    const url = '/d/test/p/S10?lang=en&file=alternate.md';
+    const text = 'You have two integers. Output the larger of the two.';
+    const f = await searchFixture({ path:url, pdoc:{content:''}, strictApi:true, api:{
+      ['GET '+url]: {body:{pdoc:{docId:10,pid:'S10',title:'求和'},activeLang:'en',statements:[
+        {lang:'zh',name:'alternate.md',content:'不应该读取的中文版本'},
+        {lang:'en',name:'main.md',content:'Do not read the other file.'},
+        {lang:'en',name:'alternate.md',content:text},
+      ]}},
+    }});
+    await openSearch(f);
+    await f.page.waitForFunction(text=>document.querySelector('#exhloj-search-query')?.value===text,text);
+    assert.deepEqual(await f.page.evaluate(()=>window.__gm),[]);
+    assert.equal(f.requests.length,2,'the absent body requests current OJ JSON once');
+    await f.page.locator('[data-exh-action="close"]').click(); await openSearch(f);
+    assert.equal(await f.page.locator('#exhloj-search-query').inputValue(),text);
+    assert.equal(f.requests.length,2,'reopening should reuse the loaded page JSON');
+    await f.done();
+  });
   await check('search: input limits and selected engines do not silently truncate or send an empty query', async () => {
     const f = await searchFixture(); await openSearch(f); await f.page.locator('#exhloj-search-query').fill(''); await finishSearch(f);
     assert.equal(await f.page.evaluate(() => window.__gm.length), 0);

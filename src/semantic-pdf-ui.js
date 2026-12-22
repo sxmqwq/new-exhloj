@@ -64,7 +64,10 @@
     }));
     file.addEventListener('change', () => task(() => {
       const local = file.files?.[0]; file.value = '';
-      if (local) return readSearchPdf(state, { file:local, name:local.name, shared:combinedPdfName.test(local.name) });
+      if (local) {
+        state.statementRead++; state.statementLoading = false;
+        return readSearchPdf(state, { file:local, name:local.name, shared:combinedPdfName.test(local.name) });
+      }
     }));
     const update = () => {
       if (state.pdfDocument) previewSearchPdf(state, state.pdfDocument);
@@ -89,11 +92,81 @@
     state.automaticText = text;
     renderSearchResults(state);
   }
-  function applySearchStatement(state, pdoc, force = false) {
+  function searchStatementText(root) {
+    const copy = root.cloneNode(true);
+    for (const child of [...copy.children]) {
+      if (child.matches('blockquote.warn, blockquote.note, .section__header, .section__tab-container')) child.remove();
+    }
+    for (const math of $$('.katex, mjx-container, .MathJax, math', copy)) {
+      if (!copy.contains(math)) continue;
+      const tex = $('annotation[encoding="application/x-tex"]', math)?.textContent?.trim();
+      const readable = $('mjx-assistive-mml math', math)?.textContent || math.getAttribute('aria-label') || math.textContent;
+      math.replaceWith(document.createTextNode(tex ? '$' + tex + '$' : readable || ''));
+    }
+    for (const node of $$('script, style, template, button, input, select, textarea, svg, [hidden], [aria-hidden="true"], #exhloj-local-remote-content', copy)) node.remove();
+    for (const node of $$('[style]', copy)) if (node.style?.display === 'none' || node.style?.visibility === 'hidden') node.remove();
+    for (const node of $$('a[href], iframe, embed, object', copy)) {
+      const target = (node.getAttribute('href') || node.getAttribute('src') || node.getAttribute('data') || '').trim();
+      const pdf = /\.pdf(?:$|[?#])/i.test(target);
+      const attachment = pdf || /^(?:file:\/\/)|\/files?\/|\.(?:zip|rar|7z|in|out|ans)(?:$|[?#])/i.test(target);
+      if (attachment && !/[<>\r\n]/.test(target)) node.replaceWith(document.createTextNode('\n' + (pdf ? '@[pdf]' : '[附件]') + '(<'+target+'>)\n'));
+      else if (node.tagName !== 'A') node.remove();
+    }
+    for (const node of $$('br', copy)) node.replaceWith(document.createTextNode('\n'));
+    for (const node of $$('p, h1, h2, h3, h4, h5, h6, pre, li, tr, section, blockquote', copy)) {
+      node.before(document.createTextNode('\n')); node.after(document.createTextNode('\n'));
+    }
+    for (const node of $$('td, th', copy)) node.after(document.createTextNode(' '));
+    return copy.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function semanticStatement(pdoc, payload) {
+    if (!isProblemPage()) return semanticPdfData.markdown('');
+    const fragment = $('[data-fragment-id="problem-description"]'), params = new URL(location.href).searchParams;
+    const shownFile = params.get('file') || (fragment && $('.statement-file-tab.tab--active', fragment)?.textContent.trim());
+    const shownLang = params.get('lang') || (fragment && $('[data-lang].tab--active', fragment)?.dataset.lang);
+    const name = pdoc?.title || pdoc?.pid || '';
+    const parse = value => semanticPdfData.markdown(typeof value === 'string' ? value : '', name);
+    const useful = v => v.body || v.refs.length;
+    function sourceText(value, html) {
+      const text = markdownContent(value);
+      if (typeof text !== 'string' || !text.trim()) return parse('');
+      if (!html) return parse(text);
+      // Keep HTML inert; read its text and attachment references only.
+      const inert = document.createElement('template');
+      inert.innerHTML = text;
+      return parse(searchStatementText(inert.content));
+    }
+    // Hydro can keep statements in a separate collection; they may not be present in UiContext.pdoc.
+    const entries = payload?.statements ?? current('statements') ?? pdoc?.statements;
+    if (Array.isArray(entries)) {
+      let rows = entries.filter(row => isObject(row) && typeof row.content === 'string');
+      const activeLang = payload?.activeLang ?? current('activeLang');
+      const lang = shownLang || (typeof activeLang === 'string' ? activeLang : '');
+      if (shownFile) rows = rows.filter(row => row.name === shownFile);
+      if (lang) {
+        const exact = rows.filter(row => row.lang === lang);
+        const related = rows.filter(row => typeof row.lang === 'string' && row.lang.split(/[-_]/)[0] === lang.split(/[-_]/)[0]);
+        if (exact.length || related.length) rows = exact.length ? exact : related;
+      }
+      const entry = (!lang && rows.find(row => /^zh(?:$|[-_])/i.test(row.lang || ''))) || rows[0];
+      if (entry) {
+        const statement = sourceText(entry.content, /\.html?$/i.test(entry.name || ''));
+        if (useful(statement)) return statement;
+      }
+    }
+    const legacy = sourceText(pdoc?.content, pdoc?.html === true);
+    if (useful(legacy) && !shownFile && !shownLang) return legacy;
+    const root = (fragment && $('.section__body', fragment)) || $('.problem-content .section__body.typo');
+    if (root?.getClientRects().length) {
+      const rendered = parse(searchStatementText(root));
+      if (useful(rendered)) return rendered;
+    }
+    return legacy;
+  }
+  function applySearchStatement(state, pdoc, statement, force = false) {
     assertSearchPanel(state);
     if (hiddenContestSource()) return; // Follow the user's existing contest source visibility setting.
-    const raw = markdownContent(pdoc?.content || '').trim();
-    const ctx = pdoc && currentSearchPdfContext(pdoc), statement = semanticPdfData.markdown(raw, ctx?.title), controls = state.pdfControls;
+    const ctx = pdoc && currentSearchPdfContext(pdoc), controls = state.pdfControls;
     state.pdfController?.abort(); state.pdfController = null;
     pdfControlsState(state, false);
     const drafted = state.input.value !== state.automaticText;

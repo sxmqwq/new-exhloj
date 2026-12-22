@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Extend HLOJ
 // @namespace    exhloj-local
-// @version      3.2.0
+// @version      3.2.1
 // @description  HLOJ 训练助手：题源与难度、比赛、练习统计、用户资料和 Rating。
 // @homepageURL  https://github.com/sxmqwq/new-exhloj
 // @supportURL   https://github.com/sxmqwq/new-exhloj/issues
@@ -54,9 +54,9 @@
   if (!(location.hostname === 'oj.hailiangedu.com' ||
       location.host === 'www.nfls.com.cn:10611' || /(^|\.)oifha\.com$/.test(location.hostname))) return;
   if (document.documentElement.dataset.exhlojCoreUi) return;
-  document.documentElement.dataset.exhlojCoreUi = '3.2.0';
+  document.documentElement.dataset.exhlojCoreUi = '3.2.1';
 
-  const VERSION = '3.2.0';
+  const VERSION = '3.2.1';
   const SETTINGS_KEY = 'exhloj.coreui.settings.v1';
   const CACHE_KEY = 'exhloj.coreui.cache.v1';
   const CAPTCHA_KEY = 'exhloj.local.captcha.history';
@@ -1494,7 +1494,7 @@
     semanticPanel = state;
     body.append(el('p', {}, context.key ? `当前题目：${current('pdoc').title || current('pdoc').pid || context.key}` : '可搜索相似题。在题目页打开此工具，才能将候选关联到当前题目。'));
     const label = el('label', { for: 'exhloj-search-query' }, '题面或题意简述'), input = el('textarea', { id: 'exhloj-search-query', placeholder: '保留要求计算的内容、操作与限制；也可直接粘贴题面。' });
-    Object.assign(state, { input, automaticText:'', editRevision:0 });
+    Object.assign(state, { input, automaticText:'', editRevision:0, statementRead:0 });
     input.addEventListener('input', () => { state.editRevision++; renderSearchResults(state); });
     body.append(label, input, mountSearchPdfTools(state), el('p', { class: 'exhloj-search-note' }, '点击搜索才会把此框内容发送到勾选的网站。建议精简长题面；CPRet 最多处理 2048 token。'));
     const options = el('div', { class: 'exhloj-search-options' });
@@ -1507,20 +1507,47 @@
     for (const service of Object.values(SEARCH_ENGINES)) links.append(el('a', { href: service.home, target: '_blank', rel: 'noopener noreferrer', referrerpolicy: 'no-referrer' }, `打开 ${service.name}`));
     body.append(links, el('p', { class: 'exhloj-search-note' }, '结果按网站分别排序，分数不能跨网站比较。相似度不代表同题，请核对题意、数据范围和样例后再保存。'), el('div', { id: 'exhloj-search-results', 'aria-live': 'polite' }));
     state.dialog.addEventListener('close', () => { state.controller?.abort(); state.pdfController?.abort(); }, { once: true });
-    void task(() => applySearchStatement(state, current('pdoc')));
+    void task(() => fillSearchStatement());
   }
-  async function fillSearchStatement() {
+  async function fillSearchStatement(force = false) {
     const state = semanticPanel; assertSearchPanel(state);
-    const before = state.input.value, revision = state.editRevision, pdoc = await problemDocument();
-    assertSearchPanel(state);
-    if (state.input.value !== before || state.editRevision !== revision) throw new Error('你已编辑题意，保留当前输入');
-    await applySearchStatement(state, pdoc, true);
+    if (hiddenContestSource()) return;
+    let pdoc = isProblemPage() ? current('pdoc') : null;
+    const read = ++state.statementRead;
+    let statement = semanticStatement(pdoc);
+    if (pdoc && !statement.body && !statement.refs.length) {
+      const before = state.input.value, revision = state.editRevision;
+      const { area, status } = state.pdfControls;
+      state.statementLoading = true; area.hidden = false; status.textContent = '正在读取当前题面…';
+      try {
+        const payload = await loadPage();
+        if (read !== state.statementRead || !state.body.isConnected || !state.dialog.open) return;
+        assertSearchPanel(state);
+        const data = isObject(payload.raw) ? payload.raw : payload;
+        pdoc = data.pdoc || current('pdoc');
+        statement = semanticStatement(pdoc, data);
+      } catch (error) {
+        if (read !== state.statementRead || !state.body.isConnected || !state.dialog.open) return;
+        assertSearchPanel(state);
+        status.textContent = '未能从 OJ 读取题面，可手动粘贴。';
+        if (force) throw error;
+        return;
+      } finally {
+        if (read === state.statementRead) state.statementLoading = false;
+      }
+      if (state.input.value !== before || state.editRevision !== revision || (!force && before !== state.automaticText)) {
+        status.textContent = '已保留手动输入。';
+        if (force) throw new Error('你已编辑题意，保留当前输入');
+        return;
+      }
+    }
+    if (read === state.statementRead && !state.controller) await applySearchStatement(state, pdoc, statement, force);
   }
   async function runSemanticSearch() {
     const state = semanticPanel; assertSearchPanel(state);
     if (state.controller) return;
     const query = $('#exhloj-search-query', state.body).value.trim(), engines = $$('[data-search-engine]:checked', state.body).map(node => node.dataset.searchEngine);
-    if (!query) throw new Error(state.pdfController ? '正在读取 PDF；请稍等或手动填写题意' : '请先输入题面或题意');
+    if (!query) throw new Error(state.pdfController || state.statementLoading ? '正在读取题面；请稍等或手动填写题意' : '请先输入题面或题意');
     if (pdfSearchContainsAttachment(query) || semanticPdfData.markdown(query).refs.length) throw new Error('请先提取或粘贴题意，并移除附件地址；未发送请求');
     if (query.length > 16000) throw new Error('题意超过 16000 字符，请精简后再搜索；未发送请求');
     if (!engines.length) throw new Error('请至少选择一个检索网站');
@@ -3747,7 +3774,7 @@
         case 'remote-search-run': await runSemanticSearch(); break;
         case 'remote-search-cancel': semanticPanel?.controller?.abort(); break;
         case 'remote-search-copy': assertSearchPanel(semanticPanel); await copyText($('#exhloj-search-query').value); break;
-        case 'remote-search-fill': await fillSearchStatement(); break;
+        case 'remote-search-fill': await fillSearchStatement(true); break;
         case 'remote-search-select': selectSearchCandidate(control); break;
         case 'remote-save-origin': saveOrigin(); break;
         case 'remote-reset-origin': saveOrigin(true); break;

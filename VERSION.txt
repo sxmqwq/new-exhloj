@@ -1,6 +1,6 @@
 Extend HLOJ
-Version: 3.2.0
+Version: 3.2.1
 Modules: core, ui, captcha, remote-problem, contest-helper, juan-monitor, user
-Script SHA-256: 175808a21bf75a0861c39517b2b68c3dcbc588cd2b54e4b7e081ebab3ccb35a2
+Script SHA-256: e788ebda54464f7766676fd172121dc14c01e098f0b35962ba5c97a82295a00b
 User data and Rating: local only; no special administrator UID
 Automatic registration: disabled by default
