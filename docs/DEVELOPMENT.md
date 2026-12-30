@@ -11,7 +11,7 @@
 | `scripts/` | 构建、打包与发布说明生成 |
 | `tests/` | 模拟页面、真实 Cookie 会话及打包检查 |
 | `docs/` | 使用说明、算法说明与当前面板截图 |
-| `release/` | 当前版本的离线安装包 |
+| `release/` | 本地生成的离线安装包，不纳入版本控制 |
 | `artifacts/` | CI 使用的安装与源码产物，不纳入版本控制 |
 
 ## 构建与检查
@@ -32,11 +32,13 @@ npm run package:source:check
 
 `build` 将模板与依赖合并到 `dist`。版本需同步到 `package.json`、锁文件项目字段、脚本头部、初始化标记、`VERSION` 常量及安装说明首行。
 
-安装包使用固定时间戳和权限，可重复生成。`package` 只保留当前安装包；`package:check` 为只读检查，会拒绝过期脚本、校验值或多余的旧包。
+安装包在构建时生成，使用固定时间戳和权限，可重复生成。`package` 只保留当前安装包；`package:check` 为只读检查，会检查 ZIP 内的版本、脚本和文档，拒绝过期产物或多余的旧包。
 
-完整源码包包含构建所需目录、工作流与测试，不包含 Git 元数据、依赖安装目录、测试输出或历史安装包。缺少必需文件、内容过期或产物被修改时，检查会失败。
+完整源码包包含构建所需目录、工作流与测试，不包含 Git 元数据、依赖安装目录、测试输出或生成的安装包。缺少必需文件、内容过期或产物被修改时，检查会失败。
 
 测试输出位于 `tests/output/`，不纳入版本控制。支持 `EXHLOJ_TEST_FILTER` 按场景名筛选，或使用 `EXHLOJ_CHROME` 指定 Chromium 路径；完整检查不设置过滤器。Cookie 会话测试使用本地 HTTP 服务，不使用真实 OJ 账号。站点对照步骤见 [SESSION.zh-CN.md](SESSION.zh-CN.md)。
+
+README 截图取自桌面测试的 `tests/output/panel-desktop.png` 和 `tests/output/title-menu-desktop.png`，界面变化时更新 `docs/images/` 中的对应图片。控制面板示意图不显示版本行，版本以最新发布页为准。
 
 ## 控制面板
 
@@ -63,7 +65,7 @@ npm run package:source:check
 
 ## 发布流程
 
-`release.yml` 是唯一的工作流。PR 和推送到 `main` 都运行一次完整测试。只有这次推送前后 `package.json` 的版本号发生变化，测试通过后才会发布。发布直接使用同一次运行的安装产物，并与该提交的脚本和 ZIP 逐字节比对；已有 Release 不覆盖。
+`release.yml` 是唯一的工作流。PR 和推送到 `main` 都运行一次完整测试。只有这次推送前后 `package.json` 的版本号发生变化，测试通过后才会发布。测试时生成安装包。发布直接取同一次运行的文件，逐字节核对脚本和 ZIP 内容，再生成下载校验值；已有 Release 不覆盖。
 
 需要补发时，在 Actions → **Test and release** → **Run workflow** 选择 `main`，勾选「补发 main 的当前版本」。不勾选只做检查。发布会自动创建版本标签，单独推标签不触发另一轮测试。
 

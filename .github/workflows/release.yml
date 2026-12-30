@@ -51,6 +51,7 @@ jobs:
           printf 'version=%s\nrelease=%s\n' "$version" "$release" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts
       - run: npm run check
+      - run: npm run package
       - run: npm run package:check
       - run: npx playwright install --with-deps chromium
       - run: npm test
@@ -118,7 +119,7 @@ jobs:
           fi
           gh run download "$GITHUB_RUN_ID" --name "exhloj-$VERSION-install" --dir artifacts
           cmp dist/exhloj.user.js "artifacts/exhloj-$VERSION.user.js"
-          cmp "release/exhloj-$VERSION.zip" "artifacts/exhloj-$VERSION-install.zip"
+          python3 scripts/package-release.py --verify-installation "artifacts/exhloj-$VERSION-install.zip"
           python3 scripts/release-notes.py --repository "$GH_REPO" --output "$RUNNER_TEMP/release-notes.md"
           cd artifacts
           mv "exhloj-$VERSION.user.js" exhloj.user.js

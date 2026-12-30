@@ -9,7 +9,6 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT_FILES = (
     '.gitattributes', '.gitignore', '.node-version', 'README.md', 'CHANGELOG.md',
     'NOTICE.md', 'THIRD_PARTY_NOTICES.txt', 'package.json', 'package-lock.json',
-    'VERSION.txt', 'SHA256SUMS',
 )
 SOURCE_DIRS = ('.github', 'src', 'vendor', 'scripts', 'docs', 'tests')
 REQUIRED = (
@@ -25,7 +24,7 @@ REQUIRED = (
 )
 
 
-def source_entries(root, version):
+def source_entries(root):
     entries = {}
     for name in ROOT_FILES:
         entries[name] = (root / name).read_bytes()
@@ -38,7 +37,7 @@ def source_entries(root, version):
                 raise ValueError(f'Source packages must not follow symlinks: {relative}')
             if file.is_file():
                 entries[relative.as_posix()] = file.read_bytes()
-    for name in (*REQUIRED, f'release/exhloj-{version}.zip'):
+    for name in REQUIRED:
         if not (root / name).is_file():
             raise ValueError(f'Missing required source file: {name}')
         entries[name] = (root / name).read_bytes()
@@ -68,12 +67,14 @@ def stage(root, check_only=False):
     version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
     output = root / 'artifacts'
     source = output / f'exhloj-{version}-source.zip'
-    entries = source_entries(root, version)
-    install_files = {
-        f'exhloj-{version}-install.zip': (root / f'release/exhloj-{version}.zip').read_bytes(),
-        f'exhloj-{version}.user.js': (root / 'dist/exhloj.user.js').read_bytes(),
-        'VERSION.txt': (root / 'VERSION.txt').read_bytes(),
-    }
+    entries = source_entries(root)
+    install = root / f'release/exhloj-{version}.zip'
+    with ZipFile(install) as archive:
+        install_files = {
+            f'exhloj-{version}-install.zip': install.read_bytes(),
+            f'exhloj-{version}.user.js': (root / 'dist/exhloj.user.js').read_bytes(),
+            'VERSION.txt': archive.read('VERSION.txt'),
+        }
     if not check_only:
         output.mkdir(exist_ok=True)
         write_zip(source, entries)

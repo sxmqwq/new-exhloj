@@ -4,7 +4,7 @@
 
 **[安装 / 更新脚本](https://raw.githubusercontent.com/sxmqwq/new-exhloj/main/dist/exhloj.user.js)** · **[下载与更新说明](https://github.com/sxmqwq/new-exhloj/releases/latest)** · [使用指南](docs/INSTALL.zh-CN.txt)
 
-![Extend HLOJ 控制面板](docs/images/panel.png)
+![Extend HLOJ 控制面板示意](docs/images/panel.png)
 
 ## 开始使用
 
@@ -57,7 +57,7 @@
 
 ## 下载
 
-[最新发布页](https://github.com/sxmqwq/new-exhloj/releases/latest)提供安装脚本和离线安装包；一般直接安装 `.user.js` 即可。仓库的 `release/` 只保留当前版本安装包，历史改动见 [更新记录](CHANGELOG.md)。
+[最新发布页](https://github.com/sxmqwq/new-exhloj/releases/latest)提供安装脚本和离线安装包；一般直接安装 `.user.js` 即可。离线包和校验值随 Release 提供。历史改动见 [更新记录](CHANGELOG.md)。
 
 ## 开发
 

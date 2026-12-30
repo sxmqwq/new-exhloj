@@ -304,7 +304,11 @@ async function openDataPage(page) { await openControlCenter(page); await panelTa
     for (const [width, height, name] of [[1280, 900, 'desktop'], [400, 800, 'mobile']]) {
       await f.page.setViewportSize({ width, height }); const box = await f.page.locator('#exhloj-local-dialog').boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height);
       assert.equal(await f.page.locator('.exhloj-dialog-body').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-      await f.page.locator('#exhloj-local-dialog').screenshot({ path: `tests/output/panel-${name}.png` });
+      // Keep the README preview useful across releases. The live dialog still shows the installed version.
+      await f.page.locator('#exhloj-local-dialog').screenshot({
+        path: `tests/output/panel-${name}.png`,
+        style: '#exhloj-local-dialog .exhloj-panel-brand { display: none !important; }',
+      });
     }
     assert.equal(f.requests.length, 1); await f.done();
   });

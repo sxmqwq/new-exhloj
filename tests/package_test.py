@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('package_source', ROOT / 'scripts/package-source.py')
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
+install_spec = importlib.util.spec_from_file_location('package_release', ROOT / 'scripts/package-release.py')
+install = importlib.util.module_from_spec(install_spec)
+install_spec.loader.exec_module(install)
 notes_spec = importlib.util.spec_from_file_location('release_notes', ROOT / 'scripts/release-notes.py')
 notes = importlib.util.module_from_spec(notes_spec)
 notes_spec.loader.exec_module(notes)
@@ -23,15 +26,16 @@ class SourcePackageTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.version = json.loads((ROOT / 'package.json').read_text())['version']
-        for name, content in package.source_entries(ROOT, self.version).items():
+        for name, content in package.source_entries(ROOT).items():
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
+        self.installation = install.package_installation(self.root, self.version)
         self.source = self.root / f'artifacts/exhloj-{self.version}-source.zip'
 
-    def test_complete_reproducible_archive_includes_workflow_and_current_release(self):
-        # A local output, obsolete archive or git credential must never leak into the source ZIP.
-        for name in ('tests/output/private.txt', 'release/exhloj-0.0.0.zip', '.git/config'):
+    def test_complete_reproducible_source_excludes_generated_installation(self):
+        # Generated outputs and local repository metadata do not belong in the source ZIP.
+        for name in ('tests/output/private.txt', 'release/exhloj-0.0.0.zip', '.git/config', 'VERSION.txt', 'SHA256SUMS'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('excluded')
@@ -44,9 +48,10 @@ class SourcePackageTests(unittest.TestCase):
             names = archive.namelist()
             for name in package.REQUIRED:
                 self.assertIn(name, names)
-            self.assertIn(f'release/exhloj-{self.version}.zip', names)
+            self.assertFalse(any(name.startswith('release/') for name in names))
+            self.assertNotIn('VERSION.txt', names)
+            self.assertNotIn('SHA256SUMS', names)
             self.assertNotIn('tests/output/private.txt', names)
-            self.assertNotIn('release/exhloj-0.0.0.zip', names)
             self.assertNotIn('.git/config', names)
 
     def test_missing_workflow_is_rejected(self):
@@ -65,6 +70,19 @@ class SourcePackageTests(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertFalse(obsolete.exists())
         self.assertEqual([p.name for p in (self.root / 'release').glob('*.zip')], [f'exhloj-{self.version}.zip'])
+
+    def test_publish_rejects_a_valid_zip_with_a_different_script(self):
+        command = [sys.executable, 'scripts/package-release.py', '--verify-installation', str(self.installation)]
+        good = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        entries = install.install_entries(self.root, self.version)
+        entries[f'exhloj-{self.version}.user.js'] = b'another script'
+        with ZipFile(self.installation, 'w') as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+        bad = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn(f'stale exhloj-{self.version}.user.js', bad.stderr)
 
     def test_release_notes_describe_the_current_installation(self):
         text = notes.release_notes(self.root, 'sxmqwq/new-exhloj')
