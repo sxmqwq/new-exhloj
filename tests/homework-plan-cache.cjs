@@ -52,7 +52,9 @@ const defer = () => { let resolve, reject; const promise = new Promise((a, b) =>
   for (const address of ['/d/foreign/homework', '/d/work/homework?token=xx', '/d/work/user/999',
     'https://evil.example/d/work/homework', '/d/work/homework/1/attend', '/d/work/record',
     '/d/work/homework?page=1&page=1', '/d/work/homework#part', '/d/work/homework?page=0',
-    '/d/work/homework/123', '/d/work/homework/6ae9a637ffdcf3e7f6dd5b1e/', '/d/work/p/S42?tid=123']) {
+    '/d/work/homework/123', '/d/work/homework/6ae9a637ffdcf3e7f6dd5b1e/',
+    '/d/work/p/S42?tid=abc', '/d/work/p/S42?tid=123&tid=456', '/d/work/p/S42?tid=123&token=x',
+    '/d/foreign/p/S42?tid=123', '/d/work/homework?tid=123']) {
     await assert.rejects(next.read(address));
   }
   next.uid = 0; await assert.rejects(next.read(), /先登录/); next.uid = 12;
@@ -60,6 +62,11 @@ const defer = () => { let resolve, reject; const promise = new Promise((a, b) =>
   await next.read('/d/work/homework/123/scoreboard?page=2', 'board');
   await next.read('/d/work/homework/6ae9a637ffdcf3e7f6dd5b1e/scoreboard', 'board');
   await next.read('/d/work/p/S42', 'status');
+  const beforeScope = next.calls;
+  await next.read('/d/work/p/S42?tid=123', 'status');
+  await next.read('/d/work/p/S42?tid=6ae9a637ffdcf3e7f6dd5b1e', 'status');
+  await next.read('/d/work/p/S42?tid=123', 'status');
+  assert.equal(next.calls, beforeScope+2, 'the same problem has separate cached status in each assignment');
   await next.read('/d/work/user/12', 'my-solved');
 
   // Two pages may start the same scan before either page has persisted the response.

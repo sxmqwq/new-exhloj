@@ -18,9 +18,9 @@ const results = {
   101:[[7,100,100],[8,100,50]],
   102:[[7,100],[8,100]],
 };
-function board(doc) {
+function board(doc, restricted = false) {
   const scores=results[+doc.docId], pdict=Object.fromEntries(doc.pids.map((id,i)=>[id, {
-    docId:id,pid:'P'+id,domainId:doc.domainId,title:labels[id],hidden:false,nAccept:scores.filter(row=>row[i+1]===100).length,
+    docId:id,pid:'P'+id,domainId:doc.domainId,title:labels[id],hidden:restricted && [10,13].includes(id),nAccept:scores.filter(row=>row[i+1]===100).length,
   }]));
   const rows=[
     [{type:'user',value:'用户'},...doc.pids.map(id=>({type:'problem',raw:id,value:'P'+id}))],
@@ -36,7 +36,7 @@ function documentHTML() {return '<!doctype html><html data-page="homework_main">
   const browser=await chromium.launch({...(process.env.EXHLOJ_CHROME?{executablePath:process.env.EXHLOJ_CHROME}:{}),headless:true,args:['--no-sandbox']});
   try {
     const context=await browser.newContext({timezoneId:'Asia/Shanghai'}), calls=[], errors=[], unexpected=[];
-    let uid=42, failBoard='',holdBoard=null;
+    let uid=42, failBoard='',holdBoard=null, restricted=false;
     await context.addInitScript(()=>{
       if(location.origin!=='https://oj.hailiangedu.com')return;
       window.unsafeWindow=window;
@@ -64,20 +64,28 @@ function documentHTML() {return '<!doctype html><html data-page="homework_main">
       const entry=u.pathname.match(/^\/d\/test\/homework\/(\d+)(\/scoreboard)?$/);
       if(entry){
         const doc=projects.find(each=>each.docId===entry[1]);if(!doc){unexpected.push(url);return send({},404);}
-        if(entry[2]&&holdBoard&&holdBoard.id===doc.docId){
+        if(!entry[2]) { unexpected.push(url); return send({},404); }
+        if(holdBoard&&holdBoard.id===doc.docId){
           const held=holdBoard;holdBoard=null;await held.promise;
           if(req.failure())return;
-          return send(board(doc)).catch(err=>{if(!req.failure())throw err;});
+          return send(board(doc, restricted)).catch(err=>{if(!req.failure())throw err;});
         }
         if(entry[2]&&failBoard===doc.docId)return send({error:{name:'PermissionError',message:'成绩表无权限'}},403);
-        return send(entry[2]?board(doc):{tdoc:doc,pdict:board(doc).pdict});
+        return send(board(doc,restricted));
       }
       const user=u.pathname.match(/^\/d\/test\/user\/(\d+)\/?$/);
-      const accepted=uid===42?12:13;
+      const accepted=(uid===42||restricted)?12:13;
       if(user&&+user[1]===uid) return send({udoc:{_id:uid,nAccept:1},isSelfProfile:true,pdocs:[{domainId:'test',docId:accepted,pid:'P'+accepted,title:labels[accepted]}]});
       const problem=u.pathname.match(/^\/d\/test\/p\/(?:P)?(\d+)\/?$/);
-      if(problem){const id=+problem[1];return send({pdoc:{domainId:'test',docId:id,pid:'P'+id,title:labels[id],hidden:false},
-        psdoc:id===accepted?{domainId:'test',docId:id,uid,status:1}:null});}
+      if(problem) {
+        const id=+problem[1], locked=restricted && [10,13].includes(id);
+        const pdoc={domainId:'test',docId:id,pid:'P'+id,title:labels[id],hidden:locked};
+        if (!locked) return send({pdoc,psdoc:id===accepted?{domainId:'test',docId:id,uid,status:1}:null});
+        const tid=u.searchParams.get('tid'), doc=projects.find(project=>project.docId===tid && project.pids.includes(id));
+        if (!doc || id===10 && tid===hid(100)) return send({error:{message:'题目只能通过对应作业查看'}},403);
+        return send({pdoc,tdoc:doc,psdoc:null,mode:'none',tsdoc:{attend:1,
+          detail:id===13?{13:{pid:13,status:1,score:100}}:{10:{pid:10,status:2,score:20}}}});
+      }
       unexpected.push(url);return send({error:'Unexpected fixture route'},404);
     });
     const page=await context.newPage();
@@ -160,6 +168,17 @@ function documentHTML() {return '<!doctype html><html data-page="homework_main">
       await scan();await expectRows([10,12]);
     } finally {resume?.();}
     console.log('PASS homework plan: PJAX account transition during an outstanding scoreboard read');
+    restricted=true;uid=92;await page.evaluate(()=>sessionStorage.setItem('fixture-account','92'));await navigate();
+    const oldCount=calls.length;await scan();await expectRows([10]);
+    const throughHomework=await problemRows.first().locator('a').first().getAttribute('href');
+    assert.equal(throughHomework,'/d/test/p/10?tid='+hid(101),'link uses the first permitted assignment containing the problem');
+    const reads=calls.slice(oldCount).filter(x=>x.url.includes('/p/')).map(x=>x.url);
+    assert.deepEqual(reads,['/d/test/p/10?tid='+hid(100),'/d/test/p/10?tid='+hid(101),'/d/test/p/13?tid='+hid(100)]);
+    assert.match(await box.textContent(),/本次补题计划/,'a recovered 403 is not a partial result');
+    const cached=calls.length;await navigate();await expectRows([10]);
+    assert.equal(await problemRows.first().locator('a').first().getAttribute('href'),throughHomework);
+    assert.equal(calls.length,cached,'saving a plan preserves the contextual link');
+    console.log('PASS homework plan: restricted problems check the authorized homework route, retry sources, and keep the correct link');
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);await context.close();
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

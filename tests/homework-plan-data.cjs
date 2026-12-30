@@ -13,6 +13,9 @@ const rec = score => ({type:'record',score});
 const own = (ids,total=ids.length,more={})=>({isSelfProfile:true, udoc:{_id:17,nAccept:total},pdocs:ids.map(docId=>({domainId:'oi',docId})),...more});
 const dict = (key,nAccept) => ({docId:key,title:'题'+key,hidden:false,...nAccept===null?{}:{nAccept}});
 const prob = (docId,psdoc)=>({pdoc:{docId,domainId:'oi'},psdoc});
+const scoped = (docId,tid,tsdoc,mode='none')=>({ ...prob(docId,null), tdoc:{...hw(tid),pids:[docId]},
+  tsdoc, mode, udoc:{_id:999} });
+
 const forScan = async (data, opts={})=>{
   const called=[]; const result=await scan({domain:'oi',uid:17,start,end,threshold:2,read:async(url,view,project)=>{
     called.push(url); if (!(url in data)) throw new Error('404: '+url);
@@ -48,12 +51,38 @@ const forScan = async (data, opts={})=>{
   const dup={...pgdata,[home+'/a/scoreboard?page=2']:{...pgdata[home+'/a/scoreboard'],page:2}};
   r=(await forScan(dup)).result;assert.equal(r.complete,false);assert.equal(r.rows.length,0);
 
-  // Missing profile entries do not prove unsolved if the profile is incomplete. Failure to confirm never produces a candidate.
+  // Native Hydro suppresses the practice psdoc inside a homework. Use the given assignment's own status.
   const hidd={...dataset,[home+'/a/scoreboard']:{...dataset[home+'/a/scoreboard'],pdict:{...dataset[home+'/a/scoreboard'].pdict,1:{...dict(1,5),hidden:true}}},
     [home+'/b/scoreboard']:{...dataset[home+'/b/scoreboard'],pdict:{...dataset[home+'/b/scoreboard'].pdict,1:{...dict(1,2),hidden:true}}},
-    [profile]:own([2],1),'/d/oi/p/1':prob('1',{uid:17,status:1})};
-  r=(await forScan(hidd)).result;assert.equal(r.complete,true);assert.deepEqual(r.rows.map(x=>x.pid),['5']);
-  r=(await forScan({...hidd,'/d/oi/p/1':prob('1',{uid:17,status:2})})).result;assert.equal(r.rows[0].href,'/d/oi/p/1?tid=a');
+    [profile]:own([2],1),'/d/oi/p/1':new Error('403'),
+    '/d/oi/p/1?tid=a':scoped(1,'a',{attend:1,detail:{1:{pid:1,status:2,score:20}}})};
+  ({result:r,called}=await forScan(hidd));
+  assert.equal(r.complete,true); assert.deepEqual(r.rows.map(x=>[x.pid,x.href]),[['1','/d/oi/p/1?tid=a'],['5','/d/oi/p/5']]);
+  assert.ok(!called.includes('/d/oi/p/1'),'a known hidden problem should not request the standalone route');
+  r=(await forScan({...hidd,'/d/oi/p/1?tid=a':scoped(1,'a',{attend:1,detail:{1:{pid:1,status:1,score:100}}})})).result;
+  assert.equal(r.complete,true); assert.deepEqual(r.rows.map(x=>x.pid),['5'],'exclude an AC even when practice psdoc is null');
+
+  // A 403 on the direct link or the highest-count assignment should not hide a usable second assignment.
+  const fallback = {...dataset,[profile]:own([2],3),
+    '/d/oi/p/1':new Error('403'),'/d/oi/p/1?tid=a':new Error('403'),
+    '/d/oi/p/1?tid=b':scoped(1,'b',null,'view'),'/d/oi/p/5':prob(5,{uid:17,status:2})};
+  ({result:r,called}=await forScan(fallback));
+  assert.equal(r.complete,true); assert.equal(r.rows[0].href,'/d/oi/p/1?tid=b');assert.equal(r.rows[0].passed,5);
+  assert.deepEqual(called.filter(x=>x.startsWith('/d/oi/p/1')),['/d/oi/p/1','/d/oi/p/1?tid=a','/d/oi/p/1?tid=b']);
+  assert.ok(!called.includes(home+'/a')&&!called.includes(home+'/b'),'never open timed homework details in the background');
+  r=(await forScan({...fallback,'/d/oi/p/1?tid=b':scoped(1,'not-b',null,'view')})).result;
+  assert.equal(r.complete,false);assert.deepEqual(r.rows.map(x=>x.pid),['5']);assert.match(r.warnings.join(),/来源与请求不符/);
+  await assert.rejects(()=>forScan({...hidd,'/d/oi/p/1?tid=a':scoped(1,'a',{uid:99,detail:{}})}),/登录身份/);
+
+  // When the scoreboard exposes only the record ID and original full score, count it as already passed.
+  const earlier = JSON.parse(JSON.stringify(hidd));
+  earlier[home+'/a/scoreboard'].rows[1][1]={type:'record',raw:'000000000000000000000001',value:'70 / 100\n8:00'};
+  ({result:r,called}=await forScan(earlier));
+  assert.deepEqual(r.rows.map(x=>x.pid),['5']);assert.ok(!called.some(x=>x.includes('/p/1')));
+
+  // A null psdoc does not prove an unsolved homework problem when neither own detail nor own scoreboard row is available.
+  r=(await forScan({...fallback,'/d/oi/p/1?tid=b':scoped(1,'b',{attend:1})})).result;
+  assert.equal(r.complete,false);assert.deepEqual(r.rows.map(x=>x.pid),['5']);assert.match(r.warnings.join(),/未返回可核实的本人成绩/);
   const partial={...dataset,[profile]:own([],8),'/d/oi/p/1':prob('1',{uid:17,status:2}),'/d/oi/p/2':prob('2',{uid:17,status:1}),'/d/oi/p/5':new Error('403')};
   r=(await forScan(partial)).result;assert.deepEqual(r.rows.map(x=>x.pid),['1']);assert.equal(r.complete,false);assert.match(r.warnings.join(),/题目 5/);
   r=(await forScan({...partial,[profile]:{pdict:{1:{}},psdocs:[],udoc:{_id:17}},'/d/oi/p/1':prob('1',null)})).result;
@@ -63,5 +92,5 @@ const forScan = async (data, opts={})=>{
   r=(await forScan(dataset,{pageLimit:1})).result;assert.equal(r.complete,false);assert.match(r.warnings.join(),/页上限/);assert.equal(r.matched,1);
   r=(await forScan({...dataset,[home+'/a/scoreboard']:{...dataset[home+'/a/scoreboard'],tdoc:{...dataset[home+'/a/scoreboard'].tdoc,domainId:'other'}}})).result;
   assert.equal(r.complete,false);assert.match(r.warnings.join(),/不属于当前域/);
-  console.log('Homework planner data: date bounds, Hydro pagination/AC counts, tie-free UID counting, global self status and incomplete data passed.');
+  console.log('Homework planner data: date bounds, Hydro pagination/AC counts, homework-only access, own status and incomplete data passed.');
 })().catch(e=>{console.error(e);process.exitCode=1});

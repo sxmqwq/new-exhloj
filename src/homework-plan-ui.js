@@ -14,7 +14,7 @@
       previous.origin === location.origin && previous.filters && Number.isFinite(previous.time) &&
       Array.isArray(previous.rows) && previous.rows.every(r => r && Array.isArray(r.homeworks)) ? previous : null;
     const form = el('form', { id: 'exhloj-homework-plan-form' }), filters = saved?.filters || defaults;
-    body.append(el('p', {}, '按作业开始日期查找，包含首尾两天。只列出你在本域尚未通过、且在至少一份作业中达到通过人数的题目。'));
+    body.append(el('p', {}, '按作业开始日期查找，包含首尾两天。至少有一份作业达到通过人数才会列入，并排除已核实通过的题目。题库不可见的题从对应作业打开。'));
     for (const [name, label, type] of [['from', '开始日期', 'date'], ['to', '结束日期', 'date'], ['threshold', '至少通过人数', 'number']]) {
       const wrap = el('label', {}, label + ' ');
       wrap.append(el('input', { name, type, value: filters[name], required: '', ...(name === 'threshold' ? { min: 1, step: 1 } : {}) })); form.append(wrap);

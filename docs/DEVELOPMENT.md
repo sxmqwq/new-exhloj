@@ -55,6 +55,7 @@ README 截图取自桌面测试的 `tests/output/panel-desktop.png` 和 `tests/o
 - `selectSearchCandidate` / `configureOrigin`：候选进入可编辑的确认配置，保存前检查题目、账号与原有映射，防止旧结果覆盖新页面。搜索缓存仅在内存中保留最近八组查询。
 - `LUOGU_DIFFICULTIES`：新版洛谷难度 0–8。`difficultyScale` 区分缓存和手动配置版本，旧手动设置按原颜色转换。
 - `runWork` / `workRequest` / `listPages`：串行请求、取消与请求限额。
+- 补题计划先读作业榜单。题库不可见时使用原站带 `tid` 的作业题目路由，只缓存当前账号的核实结果。Hydro 在此路由隐藏普通题库状态，核实使用本人作业记录和榜单。不自动打开可能启动计时的作业详情。
 - `exportContestStatements` / `collectContestRecords`：比赛导出。
 - `scanJuan`：练习统计与快照。
 - `userStore` / `writeUserStore`：本地资料和 Rating；兼容存储键 `exhloj.coreui.*` 保持不变。

@@ -65,6 +65,38 @@
       if (!nat(ps.status)) fail('无法识别个人评测结果');
       return { ac: +ps.status === 1, ownerVerified:+ps.uid === uid };
     }
+    function homeworkProblemStatus(body, pid, uid, domain, tid) {
+      const doc = body.tdoc, p = body.pdoc;
+      if (!obj(doc) || doc.rule !== 'homework' || id(doc.docId ?? doc._id) !== tid ||
+          !obj(p) || id(p.docId ?? p.pid) !== pid || (Array.isArray(doc.pids) && !doc.pids.some(each => id(each) === pid)))
+        fail('作业题目或来源与请求不符');
+      confirmDomain(doc, domain); confirmDomain(p, domain);
+      const mine = body.tsdoc;
+      const checkOwner = record => {
+        confirmDomain(record, domain);
+        if (record?.uid != null && (!nat(record.uid) || +record.uid !== uid))
+          throw Object.assign(new Error('作业返回的登录身份与当前账号不符，已停止查询'), { accountMismatch:true });
+      };
+      checkOwner(mine);
+      if (mine?.docId != null && id(mine.docId) !== tid) fail('本人作业状态与请求不符');
+      const read = record => {
+        if (!obj(record)) return null;
+        checkOwner(record);
+        if ((record.pid ?? record.docId) != null && id(record.pid ?? record.docId) !== pid) fail('本人评测结果与题目不符');
+        if (record.status != null) return nat(record.status) ? +record.status === 1 : null;
+        return record.score != null && record.score !== '' && Number.isFinite(+record.score) ? +record.score === 100 : null;
+      };
+      // Native Hydro masks the ordinary psdoc on a tid route. Use the authorized homework detail instead.
+      const evidence = [read(body.psdoc)];
+      if (obj(mine?.detail)) evidence.push(own(mine.detail, pid) ? read(mine.detail[pid]) : false);
+      if (Array.isArray(mine?.journal)) {
+        const records = mine.journal.filter(record => id(record?.pid ?? record?.docId) === pid).map(read);
+        if (records.includes(true)) evidence.push(true);
+        else if (records.every(state => state === false)) evidence.push(false);
+      }
+      if (body.mode === 'view' && !mine?.attend) evidence.push(false);
+      return evidence.includes(true) ? true : evidence.includes(false) ? false : null;
+    }
     function verdict(cell) {
       if (cell == null || obj(cell) && !Object.keys(cell).length) return false;
       if (!obj(cell)) return null;
@@ -83,10 +115,6 @@
       const m = /^(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/.exec(first);
       return m ? +(m[2] ?? m[1]) === 100 : null;
     }
-    function explicitAC(cell) {
-      if (cell?.type === 'records' && Array.isArray(cell.raw)) return cell.raw.some(explicitAC);
-      return +(cell?.raw?.status ?? cell?.status) === 1;
-    }
     function boardPage(body, task, page, domain, uid) {
       const doc = body.tdoc;
       if (!obj(doc) || doc.rule && doc.rule !== 'homework' || doc.docId != null && id(doc.docId) !== task.id) fail('不是所请求作业的榜单');
@@ -102,7 +130,7 @@
         // On a Hydro homework scoreboard (only here), nAccept counts distinct students with an actual AC in their journal.
         const official = doc.rule === 'homework' && nat(p.nAccept) ? +p.nAccept : null;
         columns.push({ i, pid, title: trim(p.title) || trim(cell.title) || trim(p.pid) || pid,
-          official, public: p.hidden === false, hidden: p.hidden === true, counted: new Set(), self: false, exact: true });
+          official, public: p.hidden === false, hidden: p.hidden === true, counted: new Set(), self: null, exact: true });
       }
       if (Array.isArray(doc.pids) && (doc.pids.length !== seen.size || doc.pids.some(p => !seen.has(id(p))))) fail('榜单题目列不全');
       if (!columns.length && (!Array.isArray(doc.pids) || doc.pids.length)) fail('无法识别榜单题目列');
@@ -117,7 +145,7 @@
           const result = col.i >= row.length ? null : verdict(row[col.i]);
           if (result === null) col.exact = false;
           if (result === true) col.counted.add(+who);
-          if (+who === uid && explicitAC(row[col.i])) col.self = true;
+          if (+who === uid && result !== null && col.self !== true) col.self = result;
         }
       }
       const paged = pages > 1;
@@ -134,8 +162,9 @@
       const base = '/d/' + encodeURIComponent(domain), home = base + '/homework', warnings = [];
       const docs = new Map(), selfAC = new Set(), candidates = new Map(); let scanned = 0, matched = 0;
       const link = (p, tid) => base + '/p/' + encodeURIComponent(p) + (tid ? '?tid='+encodeURIComponent(tid) : '');
+      const stopOnError = error => { check(); if (error?.budget || error?.accountMismatch || error?.name === 'AbortError') throw error; };
       const warn = (label, error) => {
-        check(); if (error?.budget || error?.accountMismatch || error?.name === 'AbortError') throw error;
+        stopOnError(error);
         warnings.push(label+'：'+(error?.message || '读取失败'));
       };
       const get = async (path, view, project) => { check(); const v = await read(path, view, project); check(); return v; };
@@ -168,7 +197,7 @@
           if (task.begin !== null && (task.begin < start || task.begin >= end)) continue;
           if (task.begin !== null) matched++;
           onProgress('正在读取作业榜单：'+task.title);
-          const first = await get(url+'/scoreboard','board-v1',b=>boardPage(b,task,1,domain,uid));
+          const first = await get(url+'/scoreboard','board-v2',b=>boardPage(b,task,1,domain,uid));
           if (task.begin === null) {
             if (first.begin === null) fail('榜单和列表均未返回开始时间');
             if (first.begin < start || first.begin >= end) continue;
@@ -181,12 +210,13 @@
             let disjoint=true, maxPage=first.roster.length; const pageSizes=[maxPage];
             for (let n=2;n<=first.pages;n++) {
               if (n>pageLimit) fail('榜单超过 '+pageLimit+' 页上限');
-              const pg=await get(url+'/scoreboard?page='+n,'board-v1',b=>boardPage(b,task,n,domain,uid));
+              const pg=await get(url+'/scoreboard?page='+n,'board-v2',b=>boardPage(b,task,n,domain,uid));
               if (pg.pages!==first.pages || pg.problems.length!==probs.length || pg.problems.some((p,j)=>p.pid!==probs[j].pid)) fail('榜单分页发生变化');
               if (!pg.roster.some(u=>!known.has(u))) fail('榜单分页重复或为空');
               if (pg.roster.some(u=>known.has(u))) disjoint=false;
               pg.roster.forEach(u=>known.add(u)); maxPage=Math.max(maxPage,pg.roster.length); pageSizes.push(pg.roster.length);
-              pg.problems.forEach((p,j)=>{ p.solvers.forEach(u=>counts[j].add(u)); probs[j].self ||= p.self;
+              pg.problems.forEach((p,j)=>{ p.solvers.forEach(u=>counts[j].add(u));
+                if (p.self !== null && probs[j].self !== true) probs[j].self = p.self;
                 stats[j].values.push(p.official); stats[j].agrees &&= p.official===null ? p.exact : p.official===p.solvers.length;
               });
             }
@@ -205,7 +235,7 @@
             let found = candidates.get(p.pid);
             if (!found) { found={pid:p.pid,title:p.title,public:p.public,hidden:p.hidden,homeworks:[]}; candidates.set(p.pid,found); }
             found.public ||= p.public; found.hidden ||= p.hidden;
-            found.homeworks.push({id:task.id,title:task.title,href:url,passed:p.passed});
+            found.homeworks.push({id:task.id,title:task.title,href:url,passed:p.passed,self:p.self});
           }
         } catch(e) { warn('作业 '+task.title,e); }
       }
@@ -219,15 +249,33 @@
       const seenAC = new Set(mine?.solved || []), rows = [];
       for (const [pid,p] of candidates) {
         if (seenAC.has(pid)) continue;
-        let standalone = p.public;
-        if (!mine?.visible || !p.public) {
-          try { onProgress('正在核对本人题库状态：'+p.title);
-            const ps = await get(link(pid),'problem-v1', b=>problemStatus(b,pid,uid,domain)); if (!mine?.selfVerified && !ps.ownerVerified) fail('缺少本人身份依据');
-            if (ps.ac) continue; standalone = p.public || !p.hidden;
-          } catch(e) { warn('跳过无法核实本人状态的题目 '+pid,e); continue; }
-        }
         p.homeworks.sort((a,b)=>b.passed-a.passed || a.id.localeCompare(b.id));
-        rows.push({pid,title:p.title,passed:p.homeworks[0].passed,href:link(pid,standalone ? null : p.homeworks[0].id),homeworks:p.homeworks});
+        let href, solved = false, unreadable;
+        if (!p.hidden) {
+          if (p.public && mine?.visible) href = link(pid);
+          else {
+            try {
+              onProgress('正在核对本人题库状态：'+p.title);
+              const ps = await get(link(pid),'problem-v1', b=>problemStatus(b,pid,uid,domain));
+              if (!mine?.selfVerified && !ps.ownerVerified) fail('缺少本人身份依据');
+              if (ps.ac) continue;
+              href = link(pid);
+            } catch(e) { stopOnError(e); unreadable = e; }
+          }
+        }
+        if (!href) for (const hw of p.homeworks) {
+          const scoped = link(pid, hw.id);
+          try {
+            onProgress('正在通过作业核对：'+p.title);
+            const ac = await get(scoped,'homework-problem-v1', b=>homeworkProblemStatus(b,pid,uid,domain,hw.id));
+            if (ac === true) { solved = true; break; }
+            if (ac === false || hw.self === false) { href = scoped; break; }
+            fail('作业未返回可核实的本人成绩');
+          } catch(e) { stopOnError(e); unreadable = e; }
+        }
+        if (solved) continue;
+        if (!href) { warn('跳过无法通过作业或题库核实的题目 '+pid,unreadable); continue; }
+        rows.push({pid,title:p.title,passed:p.homeworks[0].passed,href,homeworks:p.homeworks.map(({self,...source})=>source)});
       }
       check(); rows.sort((a,b)=>b.passed-a.passed || a.pid.localeCompare(b.pid, 'en', {numeric:true}));
       return {rows,scanned,matched,warnings,complete:!warnings.length};

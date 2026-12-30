@@ -128,8 +128,8 @@
     const problem = parts.length === 5 && kind === 'p' && /^[\p{L}\p{N}_.-]{1,100}$/u.test(decodeURIComponent(arg));
     if (!hw && !profile && !problem) throw workError('不支持的补题查询地址');
     for (const [k, v] of u.searchParams) {
-      if (u.searchParams.getAll(k).length !== 1 || !(hw && k === 'page' && allowedPage(v)))
-        throw workError('不支持的补题查询参数');
+      const allowed = (hw && k === 'page' && allowedPage(v)) || (problem && k === 'tid' && id(v));
+      if (u.searchParams.getAll(k).length !== 1 || !allowed) throw workError('不支持的补题查询参数');
     }
     u.searchParams.sort(); return u.pathname + u.search;
   }
